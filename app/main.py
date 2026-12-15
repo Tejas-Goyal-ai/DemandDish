@@ -178,19 +178,10 @@ def api_reset_demo(x_admin_key: str | None = Header(default=None)):
 
 @app.get("/api/sample-csv", response_class=PlainTextResponse)
 def api_sample_csv():
-    clean_csv = BASE_DIR / "data" / "stuttgart_clean_sales.csv"
-    if clean_csv.exists():
-        lines = clean_csv.read_text(encoding="utf-8").splitlines()
-        sample = "\n".join([lines[0], *lines[-120:]]) + "\n"
-        filename = "stuttgart_120d_sample.csv"
-    else:
-        sample = (
-            "date,CALAMARI,FISCH,GARNELEN,HAEHNCHEN,KOEFTE,LAMM,STEAK\n"
-            "2025-01-01,4,6,9,32,38,18,19\n"
-            "2025-01-02,5,7,11,35,41,20,22\n"
-        )
-        filename = "demanddish_template.csv"
+    sample_csv = BASE_DIR / "data" / "demanddish_restaurant_sales_365d.csv"
+    if not sample_csv.exists():
+        raise HTTPException(status_code=404, detail="Sample CSV file not found.")
     return PlainTextResponse(
-        content=sample,
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
+        content=sample_csv.read_text(encoding="utf-8"),
+        headers={"Content-Disposition": "attachment; filename=demanddish_restaurant_sales_365d.csv"},
     )

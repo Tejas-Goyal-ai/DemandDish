@@ -1,0 +1,42 @@
+{
+  "CALAMARI": {
+    "model_mae": 1.58,
+    "baseline_mae": 2.0,
+    "model_rmse": 1.9,
+    "baseline_rmse": 2.53,
+    "test_days": 73,
+    "beats_baseline": true
+  },
+  "CHICKEN": {
+    "model_mae": 3.77,
+    "baseline_mae": 3.97,
+    "model_rmse": 5.56,
+    "baseline_rmse": 5.83,
+    "test_days": 73,
+    "beats_baseline": true
+  },
+  "KOFTA": {
+    "model_mae": 3.11,
+    "baseline_mae": 3.74,
+    "model_rmse": 4.3,
+    "baseline_rmse": 5.09,
+    "test_days": 73,
+    "beats_baseline": true
+  },
+  "PRAWNS": {
+    "model_mae": 2.28,
+    "baseline_mae": 2.44,
+    "model_rmse": 3.14,
+    "baseline_rmse": 3.52,
+    "test_days": 73,
+    "beats_baseline": true
+  },
+  "STEAK": {
+    "model_mae": 2.6,
+    "baseline_mae": 2.99,
+    "model_rmse": 3.77,
+    "baseline_rmse": 4.44,
+    "test_days": 73,
+    "beats_baseline": true
+  }
+}
