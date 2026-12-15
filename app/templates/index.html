@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DemandDish — Kitchen Prep &amp; Inventory Forecaster</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232C1E16'/%3E%3Cpath d='M14 42a18 18 0 0 1 36 0' fill='none' stroke='%23FAF6F0' stroke-width='3.5' stroke-linecap='round'/%3E%3Cline x1='10' y1='42' x2='54' y2='42' stroke='%23FAF6F0' stroke-width='3.5' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='20' r='3' fill='%23C25934'/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            serif: ['"Fraunces"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            cream: {
+              50: '#FDFBF7',
+              100: '#FAF6F0',
+              200: '#F2EAE0',
+              300: '#E5D8C7',
+            },
+            espresso: {
+              700: '#523A2D',
+              800: '#3D2A20',
+              900: '#2C1E16',
+            },
+            terracotta: {
+              50: '#FDF3EF',
+              100: '#FAE2D8',
+              500: '#D46A43',
+              600: '#C25934',
+              700: '#A14626',
+            },
+            sage: {
+              50: '#F2F6F3',
+              100: '#E1EBE4',
+              600: '#4D6B53',
+              700: '#3B5440',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #FAF6F0;
+      color: #2C1E16;
+    }
+    .ambient-bg {
+      background-image:
+        radial-gradient(circle at 12% 8%, rgba(194, 89, 52, 0.08) 0%, transparent 42%),
+        radial-gradient(circle at 88% 12%, rgba(77, 107, 83, 0.08) 0%, transparent 40%);
+    }
+    .card-warm {
+      background: #FFFFFF;
+      border: 1px solid rgba(44, 30, 22, 0.08);
+      box-shadow: 0 2px 6px rgba(44, 30, 22, 0.03), 0 18px 40px -24px rgba(44, 30, 22, 0.12);
+    }
+    .slider-pill {
+      transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .panel-fade {
+      animation: panelIn 280ms ease-out;
+    }
+    @keyframes panelIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes steamRise {
+      0%   { transform: translateY(6px); opacity: 0; }
+      50%  { opacity: 0.9; }
+      100% { transform: translateY(-10px); opacity: 0; }
+    }
+    .steam-1 { animation: steamRise 1.8s ease-in-out infinite; }
+    .steam-2 { animation: steamRise 1.8s ease-in-out 0.45s infinite; }
+    .steam-3 { animation: steamRise 1.8s ease-in-out 0.9s infinite; }
+
+    /* Rendered Markdown inside AI replies */
+    .ai-md p { margin: 0.35rem 0; }
+    .ai-md p:first-child { margin-top: 0; }
+    .ai-md p:last-child { margin-bottom: 0; }
+    .ai-md strong { font-weight: 700; color: #2C1E16; }
+    .ai-md em { font-style: italic; color: #6B574B; }
+    .ai-md ul { list-style: disc; padding-left: 1.25rem; margin: 0.4rem 0; }
+    .ai-md ol { list-style: decimal; padding-left: 1.25rem; margin: 0.4rem 0; }
+    .ai-md li { margin: 0.2rem 0; }
+    .ai-md hr { border: none; border-top: 1px solid rgba(44, 30, 22, 0.12); margin: 0.75rem 0; }
+  </style>
+</head>
+
+{% set dish_labels = {
+  "CALAMARI": "Calamari",
+  "FISCH": "Fish",
+  "GARNELEN": "Prawns",
+  "HAEHNCHEN": "Chicken",
+  "KOEFTE": "Kofta",
+  "LAMM": "Lamb",
+  "STEAK": "Steak"
+} %}
+
+{% set total_servings = forecasts | sum(attribute='predicted_servings') if has_data else 0 %}
+{% set max_servings = (forecasts | map(attribute='predicted_servings') | max) if forecasts else 1 %}
+{% set items_to_buy = (shopping_list | selectattr('to_buy', 'gt', 0) | list) if has_data else [] %}
+{% set top_dishes = (forecasts | sort(attribute='predicted_servings', reverse=True)) if has_data else [] %}
+
+{% set ns = namespace(beats=0, total_m=0) %}
+{% if has_data %}
+  {% for row in forecasts %}
+    {% set m = metrics.get(row.dish, {}) %}
+    {% if m %}
+      {% set ns.total_m = ns.total_m + 1 %}
+      {% if m.get('beats_baseline') %}
+        {% set ns.beats = ns.beats + 1 %}
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+<body class="font-sans antialiased selection:bg-terracotta-100 selection:text-espresso-900 ambient-bg min-h-screen flex flex-col">
+
+  <!-- Minimalist Sticky Header -->
+  <header class="sticky top-0 z-40 bg-cream-100/85 backdrop-blur-md border-b border-espresso-900/10">
+    <div class="max-w-6xl mx-auto px-5 sm:px-8 h-20 flex items-center justify-between">
+      <a href="#top" class="flex items-center gap-3 group">
+        <div class="w-10 h-10 rounded-2xl bg-espresso-900 flex items-center justify-center shadow-sm group-hover:bg-espresso-800 transition">
+          <svg class="w-6 h-6" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path d="M12 43C12 31.954 20.954 23 32 23C43.046 23 52 31.954 52 43" stroke="#FAF6F0" stroke-width="3.6" stroke-linecap="round"/>
+            <line x1="8" y1="43" x2="56" y2="43" stroke="#FAF6F0" stroke-width="3.6" stroke-linecap="round"/>
+            <circle cx="32" cy="19" r="3" fill="#C25934"/>
+          </svg>
+        </div>
+        <span class="font-serif text-2xl font-semibold tracking-tight text-espresso-900">
+          Demand<span class="text-terracotta-600">Dish</span>
+        </span>
+      </a>
+
+      <div class="flex items-center gap-4">
+        {% if has_data %}
+          <span class="hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-espresso-900/10 text-xs font-semibold text-espresso-700">
+            <span class="w-2 h-2 rounded-full bg-sage-600"></span>
+            Tomorrow's Plan · {{ forecast_date }}
+          </span>
+          <button onclick="switchSlide('upload')"
+                  class="px-4 py-2 rounded-full bg-espresso-900 hover:bg-espresso-800 text-cream-50 text-xs font-semibold transition">
+            Upload New CSV
+          </button>
+          <button onclick="resetDemo()"
+                  class="px-3.5 py-2 rounded-full bg-white hover:bg-terracotta-50 border border-espresso-900/15 text-espresso-700 hover:text-terracotta-700 text-xs font-semibold transition">
+            Reset
+          </button>
+        {% else %}
+          <a href="/api/sample-csv"
+             class="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-cream-200/60 border border-espresso-900/10 text-xs font-semibold text-espresso-800 transition">
+            Sample CSV &darr;
+          </a>
+          <a href="#upload-studio"
+             class="px-4 py-2 rounded-full bg-terracotta-600 hover:bg-terracotta-700 text-white text-xs font-semibold shadow-sm transition">
+            Upload Data
+          </a>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="top" class="flex-1">
+
+    {% if not has_data %}
+    <!-- =================================================================== -->
+    <!-- STATE 1: AESTHETIC UPLOAD-FIRST LANDING PAGE                        -->
+    <!-- =================================================================== -->
+
+    <!-- Spacious Editorial Hero -->
+    <section class="max-w-6xl mx-auto px-5 sm:px-8 pt-16 pb-16 lg:pt-24 lg:pb-20">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-center">
+
+        <!-- Left: Tagline & Purpose -->
+        <div class="lg:col-span-7 space-y-7">
+          <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-terracotta-50 border border-terracotta-100 text-terracotta-700 text-xs font-semibold tracking-wider uppercase">
+            <span class="w-1.5 h-1.5 rounded-full bg-terracotta-600"></span>
+            Kitchen Prep Intelligence
+          </div>
+
+          <h1 class="font-serif text-4xl sm:text-6xl font-semibold tracking-tight text-espresso-900 leading-[1.08]">
+            Cook what sells.<br />
+            <span class="italic font-medium text-terracotta-600">Waste nothing.</span>
+          </h1>
+
+          <p class="text-base sm:text-lg text-espresso-700/85 leading-relaxed max-w-xl">
+            Turn your restaurant's past sales history into tomorrow's exact prep list and ingredient order. No complex setup—just upload your CSV and watch your kitchen plan come to life.
+          </p>
+
+          <div class="flex flex-wrap items-center gap-4 pt-2">
+            <a href="#upload-studio"
+               class="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-espresso-900 hover:bg-espresso-800 text-cream-50 text-sm font-semibold shadow-md transition">
+              Upload Sales CSV
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+            <a href="/api/sample-csv"
+               class="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-cream-200/70 text-espresso-800 border border-espresso-900/15 text-sm font-semibold transition">
+              Download 120-Day Sample
+            </a>
+          </div>
+        </div>
+
+        <!-- Right: Editorial Restaurant Visual Card -->
+        <div class="lg:col-span-5">
+          <div class="relative rounded-3xl overflow-hidden card-warm bg-espresso-900 aspect-[4/4.3]">
+            <img
+              src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=900&q=80"
+              alt="Fresh ingredients and warm restaurant kitchen prep"
+              class="w-full h-full object-cover opacity-90"
+              onerror="this.style.display='none'"
+            />
+            <div class="absolute inset-0 bg-gradient-to-t from-espresso-900/85 via-espresso-900/20 to-transparent"></div>
+
+            <!-- Minimal Floating Caption -->
+            <div class="absolute bottom-6 left-6 right-6 bg-cream-50/95 backdrop-blur-md rounded-2xl p-5 border border-white/60 shadow-lg">
+              <div class="flex items-center justify-between text-xs font-semibold text-terracotta-700 uppercase tracking-wider">
+                <span>Live Pipeline</span>
+                <span>&lt; 5 Seconds</span>
+              </div>
+              <p class="mt-1.5 font-serif text-lg text-espresso-900">
+                Per-dish demand forecasting &amp; smart pantry checks
+              </p>
+              <p class="mt-1 text-xs text-espresso-700/80">
+                Trains fresh on every upload using your exact dish history.
+              </p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- 3 Spacious Pillars -->
+    <section class="border-y border-espresso-900/10 bg-cream-50/70">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8 py-14">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-10">
+          <div class="space-y-2.5">
+            <span class="font-serif text-sm font-semibold text-terracotta-600">01 / UPLOAD</span>
+            <h3 class="font-serif text-xl font-semibold text-espresso-900">Drop your POS sales</h3>
+            <p class="text-sm text-espresso-700/80 leading-relaxed">
+              Accepts wide or long CSV exports with at least 90 days of daily dish servings.
+            </p>
+          </div>
+          <div class="space-y-2.5">
+            <span class="font-serif text-sm font-semibold text-terracotta-600">02 / FORECAST</span>
+            <h3 class="font-serif text-xl font-semibold text-espresso-900">Learn kitchen rhythm</h3>
+            <p class="text-sm text-espresso-700/80 leading-relaxed">
+              Captures weekday vs. weekend rushes and rolling trends per dish in seconds.
+            </p>
+          </div>
+          <div class="space-y-2.5">
+            <span class="font-serif text-sm font-semibold text-terracotta-600">03 / PREP &amp; BUY</span>
+            <h3 class="font-serif text-xl font-semibold text-espresso-900">Order with confidence</h3>
+            <p class="text-sm text-espresso-700/80 leading-relaxed">
+              Compares tomorrow's demand against your current stock so nothing spoils or runs dry.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spacious Upload Studio -->
+    <section id="upload-studio" class="max-w-4xl mx-auto px-5 sm:px-8 py-20 scroll-mt-20">
+      <div class="text-center max-w-xl mx-auto mb-10 space-y-3">
+        <h2 class="font-serif text-3xl sm:text-4xl font-semibold text-espresso-900">
+          Start with your sales history
+        </h2>
+        <p class="text-sm sm:text-base text-espresso-700/80">
+          Upload a CSV file below—or download our 120-day sample to test the forecast right now.
+        </p>
+      </div>
+
+      <div class="card-warm rounded-3xl p-8 sm:p-10 space-y-8">
+        <!-- Drag & Drop Zone -->
+        <label id="dropZone" for="csvFile"
+               class="flex flex-col items-center justify-center text-center border-2 border-dashed border-espresso-900/20 hover:border-terracotta-500 bg-cream-100/60 hover:bg-terracotta-50/40 rounded-2xl p-10 cursor-pointer transition">
+          <div class="w-14 h-14 rounded-2xl bg-white shadow-sm border border-espresso-900/10 flex items-center justify-center text-terracotta-600 mb-4">
+            <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+          </div>
+          <p id="fileLabel" class="font-semibold text-espresso-900 text-base">
+            Click to choose a CSV file, or drag it here
+          </p>
+          <p class="text-xs text-espresso-700/70 mt-1.5">
+            Wide (<code class="bg-white px-1.5 py-0.5 rounded border border-espresso-900/10">date,Chicken,Kofta,Steak</code>) or Long (<code class="bg-white px-1.5 py-0.5 rounded border border-espresso-900/10">date,dish,servings</code>) · Min 90 days
+          </p>
+          <input id="csvFile" type="file" accept=".csv" class="hidden" onchange="handleFilePicked(this)" />
+        </label>
+
+        <!-- Key & Submit Row -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-4 pt-2">
+          <div class="flex-1">
+            <label for="uploadAdminKey" class="block text-xs font-semibold text-espresso-700 uppercase tracking-wider mb-2">
+              Admin Key
+            </label>
+            <input id="uploadAdminKey" type="password" value="dev-secret" placeholder="Enter admin key"
+                   class="w-full bg-cream-50 focus:bg-white border border-espresso-900/15 focus:border-terracotta-600 focus:outline-none rounded-xl px-4 py-3 text-sm text-espresso-900" />
+          </div>
+
+          <button id="uploadBtn" onclick="uploadCsv()"
+                  class="px-8 py-3.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white text-sm font-semibold shadow-sm transition shrink-0">
+            Generate Tomorrow's Plan
+          </button>
+        </div>
+
+        <p id="uploadMsg" class="text-sm font-medium text-center min-h-[20px]"></p>
+      </div>
+    </section>
+
+    {% else %}
+    <!-- =================================================================== -->
+    <!-- STATE 2: FORECAST WORKSPACE WITH ANIMATED SLIDER TOGGLE             -->
+    <!-- =================================================================== -->
+
+    <!-- Compact Editorial Summary Banner -->
+    <section class="max-w-6xl mx-auto px-5 sm:px-8 pt-10 pb-8">
+      <div class="flex flex-col md:flex-row md:items-end justify-between gap-6">
+        <div class="space-y-2">
+          <p class="text-xs font-semibold uppercase tracking-widest text-terracotta-600">
+            Daily Service Forecast
+          </p>
+          <h1 class="font-serif text-3xl sm:text-5xl font-semibold tracking-tight text-espresso-900">
+            Kitchen Plan for {{ forecast_date }}
+          </h1>
+          <p class="text-sm text-espresso-700/80">
+            Trained on your uploaded sales through <strong class="text-espresso-900">{{ last_data_date }}</strong>.
+          </p>
+        </div>
+
+        <!-- Quick KPI Trio -->
+        <div class="grid grid-cols-3 gap-3 sm:gap-4">
+          <div class="bg-white border border-espresso-900/10 rounded-2xl px-4 py-3.5">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-espresso-700/65">To Cook</div>
+            <div class="font-serif text-2xl font-semibold text-espresso-900 mt-0.5">{{ total_servings }}</div>
+          </div>
+          <div class="bg-white border border-espresso-900/10 rounded-2xl px-4 py-3.5">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-espresso-700/65">To Buy</div>
+            <div class="font-serif text-2xl font-semibold text-terracotta-600 mt-0.5">{{ items_to_buy | length }}</div>
+          </div>
+          <div class="bg-white border border-espresso-900/10 rounded-2xl px-4 py-3.5">
+            <div class="text-[11px] font-semibold uppercase tracking-wider text-espresso-700/65">Beats Avg</div>
+            <div class="font-serif text-2xl font-semibold text-sage-600 mt-0.5">{{ ns.beats }}/{{ ns.total_m }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Animated Gliding Slider Toggle -->
+      <div class="mt-10 flex justify-center">
+        <div id="sliderTrack"
+             class="relative inline-flex items-center p-1.5 rounded-full bg-cream-200/90 border border-espresso-900/10 shadow-inner max-w-full overflow-x-auto">
+          <!-- Gliding Active Pill -->
+          <div id="sliderIndicator"
+               class="slider-pill absolute top-1.5 bottom-1.5 left-0 rounded-full bg-espresso-900 shadow-sm pointer-events-none"></div>
+
+          <button data-slide="cook" onclick="switchSlide('cook')"
+                  class="slide-btn relative z-10 px-5 sm:px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors text-cream-50">
+            Cook Plan
+          </button>
+          <button data-slide="buy" onclick="switchSlide('buy')"
+                  class="slide-btn relative z-10 px-5 sm:px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors text-espresso-700">
+            Buy &amp; Inventory
+          </button>
+          <button data-slide="accuracy" onclick="switchSlide('accuracy')"
+                  class="slide-btn relative z-10 px-5 sm:px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors text-espresso-700">
+            Model Accuracy
+          </button>
+          <button data-slide="upload" onclick="switchSlide('upload')"
+                  class="slide-btn relative z-10 px-5 sm:px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors text-espresso-700">
+            Upload CSV
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slider Panels -->
+    <section class="max-w-6xl mx-auto px-5 sm:px-8 pb-20">
+
+      <!-- SLIDE 1: COOK PLAN -->
+      <div id="slide-cook" class="slide-panel panel-fade">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div class="lg:col-span-8 card-warm rounded-3xl p-7 sm:p-9">
+            <div class="flex items-center justify-between pb-6 border-b border-espresso-900/10">
+              <div>
+                <h2 class="font-serif text-2xl font-semibold text-espresso-900">Tomorrow's Prep List</h2>
+                <p class="text-xs text-espresso-700/75 mt-1">Predicted servings per dish compared with same day last week.</p>
+              </div>
+              <span class="px-3.5 py-1.5 rounded-full bg-cream-200 text-espresso-900 text-xs font-semibold">
+                {{ total_servings }} servings total
+              </span>
+            </div>
+
+            <ul class="divide-y divide-espresso-900/10 mt-2">
+              {% for row in forecasts %}
+              {% set bar_pct = ((row.predicted_servings / max_servings) * 100) if max_servings > 0 else 0 %}
+              <li class="py-5">
+                <div class="flex items-baseline justify-between gap-4">
+                  <span class="font-serif text-lg font-medium text-espresso-900">
+                    {{ dish_labels.get(row.dish, row.dish.title()) }}
+                  </span>
+                  <div class="text-right">
+                    <span class="font-serif text-xl font-semibold text-espresso-900">{{ row.predicted_servings }}</span>
+                    <span class="text-xs text-espresso-700/70 ml-1">servings</span>
+                    {% if row.same_day_last_week is not none %}
+                      <span class="ml-3 text-xs text-espresso-700/60">
+                        (last week: {{ row.same_day_last_week }})
+                      </span>
+                    {% endif %}
+                  </div>
+                </div>
+                <div class="mt-3 w-full h-2 bg-cream-200 rounded-full overflow-hidden">
+                  <div class="h-full bg-terracotta-600 rounded-full transition-all duration-500"
+                       style="width: {{ bar_pct | round(0) }}%;"></div>
+                </div>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+
+          <!-- Busiest Dishes Highlight -->
+          <div class="lg:col-span-4 space-y-6">
+            <div class="card-warm rounded-3xl p-7 bg-espresso-900 text-cream-50">
+              <p class="text-xs font-semibold uppercase tracking-widest text-terracotta-500">Top Movers</p>
+              <h3 class="font-serif text-2xl font-medium mt-1">Busiest dishes tomorrow</h3>
+              <div class="mt-6 space-y-3">
+                {% for row in top_dishes[:3] %}
+                <div class="flex items-center justify-between px-4 py-3 rounded-2xl bg-white/10">
+                  <span class="text-sm font-medium">{{ dish_labels.get(row.dish, row.dish.title()) }}</span>
+                  <span class="font-serif text-lg font-semibold text-terracotta-100">{{ row.predicted_servings }}</span>
+                </div>
+                {% endfor %}
+              </div>
+              <button onclick="switchSlide('buy')"
+                      class="mt-7 w-full py-3 rounded-xl bg-terracotta-600 hover:bg-terracotta-500 text-white text-xs font-semibold transition">
+                Check Ingredient Shopping List &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SLIDE 2: BUY & INVENTORY (UNIFIED) -->
+      <div id="slide-buy" class="slide-panel hidden panel-fade">
+        <div class="card-warm rounded-3xl p-7 sm:p-9">
+          <div class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-espresso-900/10">
+            <div>
+              <h2 class="font-serif text-2xl font-semibold text-espresso-900">Shopping List &amp; Kitchen Stock</h2>
+              <p class="text-xs text-espresso-700/75 mt-1">
+                Edit your current pantry levels on the right and click Save to recalculate what to order.
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2.5 bg-cream-100 border border-espresso-900/10 rounded-xl px-3.5 py-2">
+              <label for="adminKey" class="text-xs font-semibold text-espresso-700">Admin key:</label>
+              <input id="adminKey" type="password" value="dev-secret" placeholder="Enter key"
+                     class="bg-white border border-espresso-900/15 rounded-lg px-2.5 py-1 text-xs w-32 focus:outline-none focus:border-terracotta-600" />
+            </div>
+          </div>
+
+          <ul class="divide-y divide-espresso-900/10 mt-2">
+            {% for item in shopping_list %}
+            <li class="py-5 flex flex-wrap items-center justify-between gap-4">
+              <div class="min-w-[200px]">
+                <div class="font-serif text-lg font-medium text-espresso-900">{{ item.name }}</div>
+                <div class="text-xs text-espresso-700/70 mt-0.5">
+                  Needed tomorrow: <strong class="text-espresso-900">{{ item.needed_tomorrow }} {{ item.unit }}</strong>
+                  &middot; Buffer: {{ item.reorder_buffer }} {{ item.unit }}
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-4">
+                <!-- Editable Current Stock -->
+                <div class="flex items-center gap-2">
+                  <span class="text-xs text-espresso-700/70">In stock:</span>
+                  <input type="number" step="0.5" min="0" value="{{ item.current_stock }}"
+                         data-id="{{ item.ingredient_id }}"
+                         class="stock-input bg-cream-50 focus:bg-white border border-espresso-900/15 focus:border-terracotta-600 focus:outline-none rounded-xl px-3 py-1.5 w-24 text-sm font-semibold text-right text-espresso-900" />
+                  <span class="text-xs font-medium text-espresso-700/70 w-7">{{ item.unit }}</span>
+                </div>
+
+                <!-- Action Badge -->
+                {% if item.to_buy > 0 %}
+                  <span class="px-4 py-1.5 rounded-full bg-terracotta-50 border border-terracotta-100 text-terracotta-700 font-semibold text-xs min-w-[125px] text-center">
+                    Buy {{ item.to_buy }} {{ item.unit }}
+                  </span>
+                {% else %}
+                  <span class="px-4 py-1.5 rounded-full bg-sage-50 border border-sage-100 text-sage-700 font-semibold text-xs min-w-[125px] text-center">
+                    Stock sufficient
+                  </span>
+                {% endif %}
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+
+          <div class="mt-6 pt-5 border-t border-espresso-900/10 flex flex-wrap items-center justify-between gap-4">
+            <p id="stockMsg" class="text-xs font-semibold text-espresso-700"></p>
+            <button id="saveStockBtn" onclick="saveAllStock()"
+                    class="px-6 py-3 rounded-xl bg-espresso-900 hover:bg-espresso-800 text-cream-50 text-xs sm:text-sm font-semibold shadow-sm transition">
+              Save Stock &amp; Recalculate
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SLIDE 3: MODEL ACCURACY -->
+      <div id="slide-accuracy" class="slide-panel hidden panel-fade">
+        <div class="card-warm rounded-3xl p-7 sm:p-9">
+          <div class="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-espresso-900/10">
+            <div>
+              <h2 class="font-serif text-2xl font-semibold text-espresso-900">Forecast Accuracy</h2>
+              <p class="text-xs text-espresso-700/75 mt-1">
+                Out-of-sample evaluation comparing our model against actual sales and a naive last-week baseline.
+              </p>
+            </div>
+          </div>
+
+          <!-- Dish Pills -->
+          <div class="flex flex-wrap gap-2 mt-6" id="dishButtons">
+            {% for row in forecasts %}
+            {% set m = metrics.get(row.dish, {}) %}
+            <button
+              data-dish="{{ row.dish }}"
+              data-label="{{ dish_labels.get(row.dish, row.dish.title()) }}"
+              data-model-mae="{{ m.get('model_mae', '-') }}"
+              data-base-mae="{{ m.get('baseline_mae', '-') }}"
+              data-model-rmse="{{ m.get('model_rmse', '-') }}"
+              data-base-rmse="{{ m.get('baseline_rmse', '-') }}"
+              onclick="selectDish(this)"
+              class="dish-btn px-4 py-2 rounded-full text-xs font-semibold border transition {% if loop.first %}bg-espresso-900 text-cream-50 border-espresso-900{% else %}bg-cream-100 text-espresso-800 border-espresso-900/10 hover:border-terracotta-500{% endif %}">
+              {{ dish_labels.get(row.dish, row.dish.title()) }}
+            </button>
+            {% endfor %}
+          </div>
+
+          <!-- Plain-English Banner -->
+          <div class="mt-6 p-4 bg-cream-100 border border-espresso-900/10 rounded-2xl flex flex-wrap items-center justify-between gap-2">
+            <span id="avgMissText" class="text-sm font-semibold text-espresso-900">Average miss: - servings per day</span>
+            <span class="text-xs font-medium text-sage-700">Chronological 80/20 holdout split</span>
+          </div>
+
+          <!-- Chart -->
+          <div class="mt-6 h-80 p-4 bg-cream-50 border border-espresso-900/10 rounded-2xl">
+            <canvas id="evalChart"></canvas>
+          </div>
+
+          <!-- Technical Metrics -->
+          <details class="mt-6 pt-5 border-t border-espresso-900/10 text-xs text-espresso-700">
+            <summary class="cursor-pointer font-semibold text-espresso-900 hover:text-terracotta-600 select-none">
+              View technical error metrics (MAE &amp; RMSE)
+            </summary>
+            <div class="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-cream-100 p-5 rounded-2xl">
+              <div>
+                <div class="text-espresso-700/70">Model MAE</div>
+                <div id="tech-model-mae" class="font-serif text-xl font-semibold text-espresso-900 mt-1">-</div>
+              </div>
+              <div>
+                <div class="text-espresso-700/70">Last-week MAE</div>
+                <div id="tech-base-mae" class="font-serif text-xl font-semibold text-espresso-700/75 mt-1">-</div>
+              </div>
+              <div>
+                <div class="text-espresso-700/70">Model RMSE</div>
+                <div id="tech-model-rmse" class="font-serif text-xl font-semibold text-terracotta-600 mt-1">-</div>
+              </div>
+              <div>
+                <div class="text-espresso-700/70">Last-week RMSE</div>
+                <div id="tech-base-rmse" class="font-serif text-xl font-semibold text-espresso-700/75 mt-1">-</div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- SLIDE 4: UPLOAD NEW CSV -->
+      <div id="slide-upload" class="slide-panel hidden panel-fade">
+        <div class="card-warm rounded-3xl p-7 sm:p-9 max-w-3xl mx-auto space-y-7">
+          <div class="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-espresso-900/10">
+            <div>
+              <h2 class="font-serif text-2xl font-semibold text-espresso-900">Upload New Sales CSV</h2>
+              <p class="text-xs text-espresso-700/75 mt-1">
+                Replaces the active dataset and retrains every dish model from scratch in seconds.
+              </p>
+            </div>
+            <a href="/api/sample-csv"
+               class="px-4 py-2 rounded-full bg-cream-200 hover:bg-cream-300 text-espresso-900 text-xs font-semibold transition">
+              Download 120-Day Sample &darr;
+            </a>
+          </div>
+
+          <label id="dropZone" for="csvFile"
+                 class="flex flex-col items-center justify-center text-center border-2 border-dashed border-espresso-900/20 hover:border-terracotta-500 bg-cream-100/60 hover:bg-terracotta-50/40 rounded-2xl p-9 cursor-pointer transition">
+            <p id="fileLabel" class="font-semibold text-espresso-900 text-sm">
+              Click to select a new CSV file, or drag &amp; drop here
+            </p>
+            <p class="text-xs text-espresso-700/70 mt-1.5">
+              Min 90 days per dish · Wide or Long format
+            </p>
+            <input id="csvFile" type="file" accept=".csv" class="hidden" onchange="handleFilePicked(this)" />
+          </label>
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-4">
+            <div class="flex-1">
+              <label for="uploadAdminKey" class="block text-xs font-semibold text-espresso-700 uppercase tracking-wider mb-1.5">
+                Admin Key
+              </label>
+              <input id="uploadAdminKey" type="password" value="dev-secret" placeholder="Enter admin key"
+                     class="w-full bg-cream-50 focus:bg-white border border-espresso-900/15 focus:border-terracotta-600 focus:outline-none rounded-xl px-4 py-2.5 text-sm" />
+            </div>
+            <button id="uploadBtn" onclick="uploadCsv()"
+                    class="px-7 py-3 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white text-sm font-semibold shadow-sm transition">
+              Upload &amp; Retrain
+            </button>
+          </div>
+
+          <p id="uploadMsg" class="text-sm font-medium text-center min-h-[20px]"></p>
+        </div>
+      </div>
+
+    </section>
+    {% endif %}
+
+  </main>
+
+  <!-- Minimalist Footer -->
+  <footer class="border-t border-espresso-900/10 py-8 {% if has_data %}pb-28{% endif %} text-center text-xs text-espresso-700/70">
+    <div class="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <span class="font-serif text-sm font-semibold text-espresso-900">DemandDish</span>
+      <span>Built with FastAPI, Scikit-Learn, Pandas &amp; SQLite · Upload-first restaurant forecasting</span>
+    </div>
+  </footer>
+
+  {% if has_data %}
+  <!-- =================================================================== -->
+  <!-- PERSISTENT FLOATING AI BAR (VISIBLE ACROSS ALL FORECAST SLIDES)     -->
+  <!-- =================================================================== -->
+  <div id="aiFloatingWrap"
+       class="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl">
+
+    <!-- Expandable Chat Drawer (opens above the pill when chatting) -->
+    <div id="aiDrawer"
+         class="hidden mb-3 bg-cream-50/95 backdrop-blur-md border border-espresso-900/15 rounded-3xl shadow-2xl overflow-hidden panel-fade">
+      <div class="flex items-center justify-between px-5 py-3 bg-white/80 border-b border-espresso-900/10">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sage-600"></span>
+          <span class="font-serif text-sm font-semibold text-espresso-900">DemandDish AI</span>
+          <span class="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sage-50 text-sage-700 border border-sage-100">
+            Tool-Grounded
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="clearChat()"
+                  class="text-[11px] font-semibold text-espresso-700/70 hover:text-terracotta-600 px-2 py-1 transition">
+            Clear
+          </button>
+          <button type="button" onclick="toggleAiDrawer(false)" title="Minimize chat"
+                  class="w-7 h-7 rounded-full hover:bg-cream-200 flex items-center justify-center text-espresso-800 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="chatLog" class="flex flex-col gap-3 max-h-[55vh] min-h-[240px] overflow-y-auto p-5 text-sm">
+        <div class="self-start w-fit bg-white border border-espresso-900/10 rounded-2xl px-4 py-2.5 text-espresso-800 max-w-[88%] text-xs leading-relaxed">
+          Ask about tomorrow's prep, run a what-if booking calculation, check past peak days, or draft a supplier WhatsApp order.
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Prompts Popover (toggled by the '+' button) -->
+    <div id="aiQuickMenu"
+         class="hidden mb-3 bg-[#241E1B]/95 backdrop-blur-md border border-white/10 rounded-2xl p-3 shadow-xl panel-fade">
+      <div class="text-[10px] font-semibold uppercase tracking-wider text-cream-300/60 px-2 mb-2">
+        Quick Kitchen Prompts
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <button type="button"
+                onclick="usePrompt('Write a concise WhatsApp order message to my supplier for everything we need to buy tomorrow.')"
+                class="text-left px-3 py-2 rounded-xl hover:bg-white/10 text-xs text-cream-50 transition">
+          Draft supplier WhatsApp order
+        </button>
+        <button type="button"
+                onclick="usePrompt('We got a 25-person group booking for Chicken tomorrow. How much extra Chicken Breast and Olive Oil do we need to buy?')"
+                class="text-left px-3 py-2 rounded-xl hover:bg-white/10 text-xs text-cream-50 transition">
+          +25 Chicken booking what-if
+        </button>
+        <button type="button"
+                onclick="usePrompt('What were our top 5 busiest days for Steak in the last 60 days, and how accurate is the model on Steak?')"
+                class="text-left px-3 py-2 rounded-xl hover:bg-white/10 text-xs text-cream-50 transition">
+          Steak peak days &amp; accuracy
+        </button>
+      </div>
+    </div>
+
+    <!-- Dark Floating Search Pill -->
+    <form onsubmit="sendChat(event)"
+          class="relative flex items-center gap-2 bg-[#231E1B]/95 backdrop-blur-md border border-white/10 rounded-full px-2.5 py-2 shadow-[0_14px_38px_rgba(26,18,14,0.34)]">
+
+      <!-- Left '+' Quick Prompts Toggle -->
+      <button id="aiPlusBtn" type="button" onclick="toggleQuickMenu()" title="Quick prompts"
+              class="w-9 h-9 rounded-full hover:bg-white/10 text-cream-100 flex items-center justify-center transition shrink-0">
+        <svg id="aiPlusIcon" class="w-4 h-4 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
+
+      <!-- Input -->
+      <input id="chatInput" type="text" required autocomplete="off"
+             onfocus="onChatInputFocus()"
+             placeholder="Ask DemandDish AI about prep, stock, or bookings..."
+             class="flex-1 bg-transparent text-sm text-cream-50 placeholder:text-cream-300/60 focus:outline-none px-1 min-w-0" />
+
+      <!-- Right Circular Send Button -->
+      <button id="chatBtn" type="submit" title="Ask AI"
+              class="w-9 h-9 rounded-full bg-white/15 hover:bg-terracotta-600 text-cream-50 flex items-center justify-center transition shrink-0">
+        <svg id="chatSendIcon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 6l6 6-6 6"/>
+        </svg>
+      </button>
+
+      
+    </form>
+  </div>
+
+  
+  {% endif %}
+
+  <!-- =================================================================== -->
+  <!-- ENGAGING TRAINING ANIMATION OVERLAY                                 -->
+  <!-- =================================================================== -->
+  <div id="trainingOverlay"
+       class="fixed inset-0 z-50 hidden items-center justify-center bg-espresso-900/55 backdrop-blur-md p-5">
+    <div class="bg-cream-50 border border-espresso-900/10 rounded-3xl p-9 max-w-md w-full text-center shadow-2xl space-y-6">
+      <!-- Animated Culinary Cloche with Rising Steam -->
+      <div class="mx-auto w-20 h-20 rounded-2xl bg-terracotta-50 border border-terracotta-100 flex items-center justify-center">
+        <svg class="w-12 h-12" viewBox="0 0 64 64" fill="none">
+          <path class="steam-1" d="M24 19c0-3 2-4 2-7" stroke="#C25934" stroke-width="2.4" stroke-linecap="round"/>
+          <path class="steam-2" d="M32 16c0-3 2-4 2-7" stroke="#C25934" stroke-width="2.4" stroke-linecap="round"/>
+          <path class="steam-3" d="M40 19c0-3 2-4 2-7" stroke="#C25934" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M14 45C14 35.059 22.059 27 32 27C41.941 27 50 35.059 50 45" stroke="#2C1E16" stroke-width="3.2" stroke-linecap="round"/>
+          <line x1="10" y1="45" x2="54" y2="45" stroke="#2C1E16" stroke-width="3.2" stroke-linecap="round"/>
+          <circle cx="32" cy="24" r="2.5" fill="#C25934"/>
+        </svg>
+      </div>
+
+      <div class="space-y-1.5">
+        <h3 class="font-serif text-2xl font-semibold text-espresso-900">Preparing your forecast</h3>
+        <p id="trainingStepText" class="text-sm text-espresso-700/80">
+          Validating your daily sales history...
+        </p>
+      </div>
+
+      <!-- Smooth Progress Bar -->
+      <div class="w-full h-2 bg-cream-200 rounded-full overflow-hidden">
+        <div id="trainingBar" class="h-full bg-terracotta-600 rounded-full transition-all duration-500" style="width: 15%;"></div>
+      </div>
+
+      <p class="text-[11px] font-medium uppercase tracking-wider text-espresso-700/55">
+        Usually finishes in under 5 seconds
+      </p>
+    </div>
+  </div>
+
+  <script>
+    let chartInstance = null;
+    let activeDish = null;
+
+    // -----------------------------------------------------------------
+    // Animated Slider Toggle
+    // -----------------------------------------------------------------
+    function positionSlider(btn) {
+      const indicator = document.getElementById("sliderIndicator");
+      if (!indicator || !btn) return;
+      indicator.style.width = `${btn.offsetWidth}px`;
+      indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
+    }
+
+    function switchSlide(name) {
+      document.querySelectorAll(".slide-panel").forEach(p => p.classList.add("hidden"));
+      const panel = document.getElementById(`slide-${name}`);
+      if (panel) panel.classList.remove("hidden");
+
+      document.querySelectorAll(".slide-btn").forEach(b => {
+        const isActive = b.dataset.slide === name;
+        b.classList.toggle("text-cream-50", isActive);
+        b.classList.toggle("text-espresso-700", !isActive);
+        if (isActive) positionSlider(b);
+      });
+
+      if (name === "accuracy" && !activeDish) {
+        const firstBtn = document.querySelector(".dish-btn");
+        if (firstBtn) selectDish(firstBtn);
+      }
+    }
+
+    window.addEventListener("load", () => {
+      const firstSlideBtn = document.querySelector(".slide-btn[data-slide='cook']");
+      if (firstSlideBtn) positionSlider(firstSlideBtn);
+    });
+
+    window.addEventListener("resize", () => {
+      const activeBtn = document.querySelector(".slide-btn.text-cream-50");
+      if (activeBtn) positionSlider(activeBtn);
+    });
+
+    // -----------------------------------------------------------------
+    // Drag & Drop File Picker
+    // -----------------------------------------------------------------
+    function handleFilePicked(input) {
+      const label = document.getElementById("fileLabel");
+      if (input.files && input.files.length > 0 && label) {
+        label.textContent = `Selected: ${input.files[0].name}`;
+      }
+    }
+
+    const dropZone = document.getElementById("dropZone");
+    if (dropZone) {
+      ["dragenter", "dragover"].forEach(evt => {
+        dropZone.addEventListener(evt, e => {
+          e.preventDefault();
+          dropZone.classList.add("border-terracotta-600", "bg-terracotta-50/60");
+        });
+      });
+      ["dragleave", "drop"].forEach(evt => {
+        dropZone.addEventListener(evt, e => {
+          e.preventDefault();
+          dropZone.classList.remove("border-terracotta-600", "bg-terracotta-50/60");
+        });
+      });
+      dropZone.addEventListener("drop", e => {
+        const fileInput = document.getElementById("csvFile");
+        if (e.dataTransfer.files.length && fileInput) {
+          fileInput.files = e.dataTransfer.files;
+          handleFilePicked(fileInput);
+        }
+      });
+    }
+
+    // -----------------------------------------------------------------
+    // Upload CSV + Engaging Training Overlay
+    // -----------------------------------------------------------------
+    async function uploadCsv() {
+      const fileInput = document.getElementById("csvFile");
+      const key = document.getElementById("uploadAdminKey").value;
+      const msg = document.getElementById("uploadMsg");
+      const btn = document.getElementById("uploadBtn");
+      const overlay = document.getElementById("trainingOverlay");
+      const stepText = document.getElementById("trainingStepText");
+      const bar = document.getElementById("trainingBar");
+
+      if (!fileInput || !fileInput.files.length) {
+        msg.className = "text-sm font-semibold text-terracotta-700 text-center";
+        msg.textContent = "Please choose a CSV file first.";
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", fileInput.files[0]);
+
+      // Show overlay & animate steps
+      const steps = [
+        { pct: "28%", text: "Validating daily sales history..." },
+        { pct: "56%", text: "Engineering weekday & rolling lag features..." },
+        { pct: "82%", text: "Training per-dish forecasting models..." },
+        { pct: "94%", text: "Calculating tomorrow's prep & shopping list..." },
+      ];
+      let stepIdx = 0;
+      overlay.classList.remove("hidden");
+      overlay.classList.add("flex");
+      stepText.textContent = steps[0].text;
+      bar.style.width = steps[0].pct;
+
+      const timer = setInterval(() => {
+        stepIdx = Math.min(stepIdx + 1, steps.length - 1);
+        stepText.textContent = steps[stepIdx].text;
+        bar.style.width = steps[stepIdx].pct;
+      }, 900);
+
+      btn.disabled = true;
+
+      try {
+        const res = await fetch("/api/upload-csv", {
+          method: "POST",
+          headers: { "X-Admin-Key": key },
+          body: formData
+        });
+        const data = await res.json();
+        clearInterval(timer);
+
+        if (res.ok) {
+          bar.style.width = "100%";
+          stepText.textContent = `Trained ${data.dishes_trained} dishes! Opening your kitchen plan...`;
+          setTimeout(() => location.reload(), 650);
+        } else {
+          overlay.classList.add("hidden");
+          overlay.classList.remove("flex");
+          msg.className = "text-sm font-semibold text-red-700 text-center";
+          msg.textContent = `Error: ${data.detail}`;
+        }
+      } catch (err) {
+        clearInterval(timer);
+        overlay.classList.add("hidden");
+        overlay.classList.remove("flex");
+        msg.className = "text-sm font-semibold text-red-700 text-center";
+        msg.textContent = "Network error while uploading your CSV.";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // -----------------------------------------------------------------
+    // Save Bulk Stock (with loading & error handling)
+    // -----------------------------------------------------------------
+    async function saveAllStock() {
+      const key = document.getElementById("adminKey").value;
+      const msg = document.getElementById("stockMsg");
+      const btn = document.getElementById("saveStockBtn");
+      const inputs = document.querySelectorAll(".stock-input");
+
+      const items = Array.from(inputs).map(input => ({
+        ingredient_id: parseInt(input.dataset.id, 10),
+        current_stock: Math.max(0, parseFloat(input.value) || 0)
+      }));
+
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      try {
+        const res = await fetch("/api/stock/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Key": key },
+          body: JSON.stringify({ items })
+        });
+
+        if (res.ok) {
+          msg.className = "text-xs font-semibold text-sage-700";
+          msg.textContent = "Stock updated! Recalculating shopping list...";
+          setTimeout(() => location.reload(), 450);
+        } else {
+          const err = await res.json();
+          msg.className = "text-xs font-semibold text-red-700";
+          msg.textContent = `Error: ${err.detail}`;
+        }
+      } catch (err) {
+        msg.className = "text-xs font-semibold text-red-700";
+        msg.textContent = "Could not reach server while saving stock.";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save Stock & Recalculate";
+      }
+    }
+
+    // -----------------------------------------------------------------
+    // Accuracy Chart (Warm Editorial Palette)
+    // -----------------------------------------------------------------
+    function selectDish(btn) {
+      document.querySelectorAll(".dish-btn").forEach(b => {
+        b.classList.remove("bg-espresso-900", "text-cream-50", "border-espresso-900");
+        b.classList.add("bg-cream-100", "text-espresso-800", "border-espresso-900/10");
+      });
+      btn.classList.add("bg-espresso-900", "text-cream-50", "border-espresso-900");
+      btn.classList.remove("bg-cream-100", "text-espresso-800", "border-espresso-900/10");
+
+      document.getElementById("avgMissText").textContent =
+        `${btn.dataset.label} — Average miss: ${btn.dataset.modelMae} servings per day`;
+      document.getElementById("tech-model-mae").textContent = btn.dataset.modelMae;
+      document.getElementById("tech-base-mae").textContent = btn.dataset.baseMae;
+      document.getElementById("tech-model-rmse").textContent = btn.dataset.modelRmse;
+      document.getElementById("tech-base-rmse").textContent = btn.dataset.baseRmse;
+
+      activeDish = btn.dataset.dish;
+      loadChart(activeDish);
+    }
+
+    async function loadChart(dishKey) {
+      const res = await fetch(`/api/evaluation/${encodeURIComponent(dishKey)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      const ctx = document.getElementById("evalChart").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: data.series.map(d => d.date),
+          datasets: [
+            {
+              label: "Actual sold",
+              data: data.series.map(d => d.actual_servings),
+              borderColor: "#2C1E16",
+              backgroundColor: "rgba(44, 30, 22, 0.06)",
+              borderWidth: 2.3,
+              pointRadius: 0,
+              pointHoverRadius: 4,
+              tension: 0.28,
+              fill: true
+            },
+            {
+              label: "DemandDish forecast",
+              data: data.series.map(d => Math.round(d.model_pred)),
+              borderColor: "#C25934",
+              borderWidth: 2.3,
+              pointRadius: 0,
+              pointHoverRadius: 4,
+              tension: 0.28
+            },
+            {
+              label: "Same day last week",
+              data: data.series.map(d => d.baseline_pred),
+              borderColor: "#A69788",
+              borderDash: [5, 5],
+              borderWidth: 1.5,
+              pointRadius: 0,
+              tension: 0.28
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { position: "top", labels: { usePointStyle: true, boxWidth: 8, color: "#523A2D" } }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { maxTicksLimit: 8, color: "#786557" } },
+            y: { beginAtZero: true, grid: { color: "rgba(44, 30, 22, 0.06)" }, ticks: { color: "#786557" } }
+          }
+        }
+      });
+    }
+
+    // -----------------------------------------------------------------
+    // Floating Bottom AI Bar & Drawer
+    // -----------------------------------------------------------------
+    let hasChatHistory = false;
+
+    function renderMarkdown(text) {
+      if (window.marked && window.DOMPurify) {
+        return DOMPurify.sanitize(marked.parse(text, { breaks: true }));
+      }
+      return text;
+    }
+
+    
+
+    function toggleAiDrawer(show) {
+      const drawer = document.getElementById("aiDrawer");
+      if (!drawer) return;
+      drawer.classList.toggle("hidden", !show);
+    }
+
+    function toggleQuickMenu(forceState) {
+      const menu = document.getElementById("aiQuickMenu");
+      const icon = document.getElementById("aiPlusIcon");
+      if (!menu) return;
+
+      const shouldShow = typeof forceState === "boolean"
+        ? forceState
+        : menu.classList.contains("hidden");
+
+      menu.classList.toggle("hidden", !shouldShow);
+      if (icon) icon.style.transform = shouldShow ? "rotate(45deg)" : "rotate(0deg)";
+      if (shouldShow) toggleAiDrawer(false);
+    }
+
+    function onChatInputFocus() {
+      toggleQuickMenu(false);
+      if (hasChatHistory) toggleAiDrawer(true);
+    }
+
+    function usePrompt(text) {
+      toggleQuickMenu(false);
+      const input = document.getElementById("chatInput");
+      if (input) {
+        input.value = text;
+        input.focus();
+      }
+    }
+
+    function clearChat() {
+      const log = document.getElementById("chatLog");
+      if (!log) return;
+      hasChatHistory = false;
+      log.innerHTML = `
+        <div class="self-start w-fit bg-white border border-espresso-900/10 rounded-2xl px-4 py-2.5 text-espresso-800 max-w-[88%] text-xs leading-relaxed">
+          Ask about tomorrow's prep, run a what-if booking calculation, check past peak days, or draft a supplier WhatsApp order.
+        </div>`;
+    }
+
+    function appendBubble(text, isUser) {
+      const log = document.getElementById("chatLog");
+      const div = document.createElement("div");
+
+      if (isUser) {
+        div.className = "self-end w-fit bg-espresso-900 text-cream-50 rounded-2xl rounded-br-md px-4 py-2.5 max-w-[80%] text-xs whitespace-pre-wrap shadow-sm";
+        div.textContent = text;
+      } else {
+        div.className = "self-start w-fit ai-md bg-white border border-espresso-900/10 text-espresso-900 rounded-2xl rounded-bl-md px-4 py-3 max-w-[90%] text-xs leading-relaxed shadow-sm";
+        div.innerHTML = renderMarkdown(text);
+      }
+
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+      return div;
+    }
+
+    async function sendChat(event) {
+      event.preventDefault();
+      const input = document.getElementById("chatInput");
+      const btn = document.getElementById("chatBtn");
+      const question = input.value.trim();
+      if (!question) return;
+
+      toggleQuickMenu(false);
+      toggleAiDrawer(true);
+      hasChatHistory = true;
+
+      appendBubble(question, true);
+      input.value = "";
+      btn.disabled = true;
+      btn.classList.add("opacity-60", "animate-pulse");
+
+      const thinkingBubble = appendBubble("Checking kitchen data...", false);
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question })
+        });
+        const data = await res.json();
+        const replyText = res.ok ? data.reply : `Error: ${data.detail}`;
+        thinkingBubble.innerHTML = renderMarkdown(replyText);
+        document.getElementById("chatLog").scrollTop = document.getElementById("chatLog").scrollHeight;
+      } catch (err) {
+        thinkingBubble.textContent = "Network error while contacting the assistant.";
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove("opacity-60", "animate-pulse");
+      }
+    }
+
+    async function resetDemo() {
+      const key = prompt("Enter Admin Key to clear data and return to the landing page:", "dev-secret");
+      if (!key) return;
+
+      const res = await fetch("/api/reset", {
+        method: "POST",
+        headers: { "X-Admin-Key": key }
+      });
+
+      if (res.ok) {
+        location.reload();
+      } else {
+        const err = await res.json();
+        alert(`Error: ${err.detail}`);
+      }
+    }
+  </script>
+</body>
+</html>

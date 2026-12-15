@@ -1,0 +1,11 @@
+pandas
+numpy
+scikit-learn
+joblib
+fastapi
+uvicorn
+python-multipart
+httpx
+jinja2
+python-dotenv
+google-genai>=2.3.0
